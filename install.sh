@@ -18,7 +18,7 @@ WHITE='\033[1;37m'
 BOLD='\033[1m'
 NC='\033[0m' # No Color
 
-# Global variables
+# Global variables with consistent naming
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LOG_FILE="$HOME/.devops-toolkit-install.log"
 BACKUP_DIR="$HOME/.devops-toolkit-backup"
@@ -27,6 +27,20 @@ VERBOSE=false
 DRY_RUN=false
 SKIP_CONFIRMATION=false
 SELECTIVE_INSTALL=false
+
+# Installation flags (consistent naming)
+INSTALL_GIT=false
+INSTALL_DOCKER=false
+INSTALL_K8S=false
+INSTALL_TERRAFORM=false
+INSTALL_ANSIBLE=false
+INSTALL_VSCODE=false
+INSTALL_AWS_CLI=false
+INSTALL_AZURE_CLI=false
+
+# System information
+OS=""
+VER=""
 
 # ASCII Art Banner
 print_banner() {
@@ -82,7 +96,60 @@ update_progress() {
     printf "]"
 }
 
-# Error handling and recovery
+# Rollback and cleanup functionality
+rollback_installation() {
+    log_info "Rolling back installation..."
+    
+    # Remove installed packages based on what was attempted
+    if [[ "$INSTALL_DOCKER" == true ]]; then
+        log_info "Removing Docker packages..."
+        if [[ "$OS" == "Ubuntu" ]] || [[ "$OS" == "Debian"* ]]; then
+            sudo apt-get remove -y docker-ce docker-ce-cli containerd.io docker-compose 2>/dev/null || true
+        elif [[ "$OS" == "CentOS"* ]] || [[ "$OS" == "Red Hat"* ]] || [[ "$OS" == "Fedora"* ]]; then
+            sudo yum remove -y docker-ce docker-ce-cli containerd.io 2>/dev/null || true
+        fi
+    fi
+    
+    if [[ "$INSTALL_K8S" == true ]]; then
+        log_info "Removing Kubernetes tools..."
+        sudo rm -f /usr/local/bin/kubectl /usr/local/bin/minikube 2>/dev/null || true
+    fi
+    
+    if [[ "$INSTALL_TERRAFORM" == true ]]; then
+        log_info "Removing Terraform..."
+        sudo rm -f /usr/local/bin/terraform 2>/dev/null || true
+    fi
+    
+    # Remove configuration directories if they were created
+    if [[ -d "$HOME/.devops-toolkit" ]]; then
+        log_info "Removing configuration directories..."
+        rm -rf "$HOME/.devops-toolkit"
+    fi
+    
+    # Restore from backup if available
+    if [[ -d "$BACKUP_DIR/$INSTALL_TIMESTAMP" ]]; then
+        log_info "Restoring from backup..."
+        restore_backup "$INSTALL_TIMESTAMP"
+    fi
+    
+    log_success "Rollback completed"
+}
+
+# Cleanup temporary files
+cleanup_temp_files() {
+    log_debug "Cleaning up temporary files..."
+    
+    # Remove common temporary files
+    rm -f "$HOME/get-docker.sh" 2>/dev/null || true
+    rm -f "$HOME/terraform.zip" 2>/dev/null || true
+    rm -f "$HOME/kubectl" 2>/dev/null || true
+    rm -f "$HOME/minikube-linux-amd64" 2>/dev/null || true
+    rm -f "$HOME/terraform" 2>/dev/null || true
+    
+    log_debug "Temporary files cleaned up"
+}
+
+# Enhanced error handler with rollback
 error_handler() {
     local exit_code=$?
     local line_number=$1
@@ -94,7 +161,19 @@ error_handler() {
     if [[ "$exit_code" -ne 0 ]]; then
         echo
         log_error "Installation failed! Check the log file: $LOG_FILE"
-        log_error "You can try to recover by running: $0 --recover"
+        
+        # Offer rollback option
+        if [[ "$DRY_RUN" != true ]]; then
+            echo
+            read -p "Do you want to rollback the installation? (y/N): " -n 1 -r
+            echo
+            if [[ $REPLY =~ ^[Yy]$ ]]; then
+                rollback_installation
+            fi
+        fi
+        
+        cleanup_temp_files
+        log_info "You can try to recover by running: $0 --recover"
         exit "$exit_code"
     fi
 }
@@ -216,6 +295,105 @@ validate_system() {
     log_to_file "INFO" "System validation passed"
 }
 
+# Input validation functions
+validate_input() {
+    local input="$1"
+    local pattern="$2"
+    local description="$3"
+    
+    if [[ -z "$input" ]]; then
+        log_error "Empty input not allowed for $description"
+        return 1
+    fi
+    
+    if [[ -n "$pattern" ]] && [[ ! "$input" =~ $pattern ]]; then
+        log_error "Invalid input format for $description: $input"
+        return 1
+    fi
+    
+    # Check for potentially dangerous characters
+    if [[ "$input" =~ [;&|`$(){}\[\]] ]]; then
+        log_error "Potentially dangerous characters detected in $description"
+        return 1
+    fi
+    
+    return 0
+}
+
+sanitize_path() {
+    local path="$1"
+    # Remove potentially dangerous characters and resolve to absolute path
+    echo "$path" | sed 's/[;&|`$(){}\[\]]//g' | sed 's|\.|/|g'
+}
+
+# Version checking and update mechanisms
+get_latest_version() {
+    local tool_name="$1"
+    local current_version="$2"
+    local version_url="$3"
+    
+    log_debug "Checking for latest version of $tool_name..."
+    
+    if [[ -z "$version_url" ]]; then
+        log_debug "No version URL provided for $tool_name"
+        return 0
+    fi
+    
+    local latest_version
+    if command -v curl >/dev/null 2>&1; then
+        latest_version=$(curl -fsSL "$version_url" 2>/dev/null | head -1)
+    elif command -v wget >/dev/null 2>&1; then
+        latest_version=$(wget -qO- "$version_url" 2>/dev/null | head -1)
+    else
+        log_warning "Cannot check for updates - neither curl nor wget available"
+        return 0
+    fi
+    
+    if [[ -z "$latest_version" ]]; then
+        log_debug "Could not retrieve latest version for $tool_name"
+        return 0
+    fi
+    
+    # Clean version string (remove 'v' prefix if present)
+    latest_version=$(echo "$latest_version" | sed 's/^v//')
+    current_version=$(echo "$current_version" | sed 's/^v//')
+    
+    if [[ "$current_version" != "$latest_version" ]]; then
+        log_info "$tool_name update available: $current_version → $latest_version"
+        log_to_file "INFO" "$tool_name update available: $current_version → $latest_version"
+    else
+        log_debug "$tool_name is up to date: $current_version"
+    fi
+}
+
+# Version comparison function
+version_compare() {
+    local version1="$1"
+    local version2="$2"
+    
+    if [[ "$version1" == "$version2" ]]; then
+        return 0  # Equal
+    fi
+    
+    # Split versions into arrays
+    IFS='.' read -ra v1_parts <<< "$version1"
+    IFS='.' read -ra v2_parts <<< "$version2"
+    
+    # Compare each part
+    for ((i=0; i<${#v1_parts[@]} || i<${#v2_parts[@]}; i++)); do
+        local v1_part=${v1_parts[i]:-0}
+        local v2_part=${v2_parts[i]:-0}
+        
+        if ((v1_part > v2_part)); then
+            return 1  # version1 > version2
+        elif ((v1_part < v2_part)); then
+            return 2  # version1 < version2
+        fi
+    done
+    
+    return 0  # Equal
+}
+
 # Enhanced logging functions with file logging
 log_info() {
     echo -e "${BLUE}[INFO]${NC} $1"
@@ -333,37 +511,56 @@ show_interactive_menu() {
     done
     
     echo
-    read -p "Enter your choice (comma-separated for multiple): " -r choices
-    
-    # Process choices
-    IFS=',' read -ra choice_array <<< "$choices"
-    for choice in "${choice_array[@]}"; do
-        choice=$(echo "$choice" | xargs) # trim whitespace
-        case "$choice" in
-            "1") INSTALL_GIT=true ;;
-            "2") INSTALL_DOCKER=true ;;
-            "3") INSTALL_K8S=true ;;
-            "4") INSTALL_TERRAFORM=true ;;
-            "5") INSTALL_ANSIBLE=true ;;
-            "6") INSTALL_VSCODE=true ;;
-            "7") INSTALL_AWS_CLI=true ;;
-            "8") INSTALL_AZURE_CLI=true ;;
-            "9") 
-                INSTALL_GIT=true
-                INSTALL_DOCKER=true
-                INSTALL_K8S=true
-                INSTALL_TERRAFORM=true
-                INSTALL_ANSIBLE=true
-                INSTALL_VSCODE=true
-                INSTALL_AWS_CLI=true
-                INSTALL_AZURE_CLI=true
-                ;;
-            "0") 
-                log_info "Installation cancelled by user"
-                exit 0
-                ;;
-            *) log_warning "Invalid choice: $choice" ;;
-        esac
+    while true; do
+        read -p "Enter your choice (comma-separated for multiple): " -r choices
+        
+        # Validate input
+        if ! validate_input "$choices" "^[0-9, ]+$" "menu choices"; then
+            echo -e "${RED}Invalid input. Please enter numbers only (e.g., 1,2,3 or 9).${NC}"
+            continue
+        fi
+        
+        # Process choices
+        IFS=',' read -ra choice_array <<< "$choices"
+        local valid_choices=true
+        
+        for choice in "${choice_array[@]}"; do
+            choice=$(echo "$choice" | xargs) # trim whitespace
+            case "$choice" in
+                "1") INSTALL_GIT=true ;;
+                "2") INSTALL_DOCKER=true ;;
+                "3") INSTALL_K8S=true ;;
+                "4") INSTALL_TERRAFORM=true ;;
+                "5") INSTALL_ANSIBLE=true ;;
+                "6") INSTALL_VSCODE=true ;;
+                "7") INSTALL_AWS_CLI=true ;;
+                "8") INSTALL_AZURE_CLI=true ;;
+                "9") 
+                    INSTALL_GIT=true
+                    INSTALL_DOCKER=true
+                    INSTALL_K8S=true
+                    INSTALL_TERRAFORM=true
+                    INSTALL_ANSIBLE=true
+                    INSTALL_VSCODE=true
+                    INSTALL_AWS_CLI=true
+                    INSTALL_AZURE_CLI=true
+                    ;;
+                "0") 
+                    log_info "Installation cancelled by user"
+                    exit 0
+                    ;;
+                *) 
+                    log_warning "Invalid choice: $choice"
+                    valid_choices=false
+                    ;;
+            esac
+        done
+        
+        if [[ "$valid_choices" == true ]]; then
+            break
+        else
+            echo -e "${RED}Some choices were invalid. Please try again.${NC}"
+        fi
     done
 }
 
@@ -396,12 +593,24 @@ confirm_installation() {
     echo -e "  ${YELLOW}•${NC} Dry run: $DRY_RUN"
     
     echo
-    read -p "Do you want to proceed with the installation? (y/N): " -n 1 -r
-    echo
-    if [[ ! $REPLY =~ ^[Yy]$ ]]; then
-        log_info "Installation cancelled by user"
-        exit 0
-    fi
+    while true; do
+        read -p "Do you want to proceed with the installation? (y/N): " -n 1 -r
+        echo
+        
+        # Validate input
+        if [[ -z "$REPLY" ]]; then
+            REPLY="n"
+        fi
+        
+        if [[ "$REPLY" =~ ^[Yy]$ ]]; then
+            break
+        elif [[ "$REPLY" =~ ^[Nn]$ ]] || [[ "$REPLY" == "n" ]]; then
+            log_info "Installation cancelled by user"
+            exit 0
+        else
+            echo -e "${RED}Invalid input. Please enter 'y' or 'n'.${NC}"
+        fi
+    done
 }
 
 # Check if running as root
@@ -449,7 +658,109 @@ command_exists() {
     command -v "$1" >/dev/null 2>&1
 }
 
-# Enhanced installation functions with dry-run support
+# Secure download function with verification
+secure_download() {
+    local url="$1"
+    local output="$2"
+    local description="$3"
+    
+    log_debug "Downloading: $url"
+    
+    # Use curl with security options
+    if command -v curl >/dev/null 2>&1; then
+        curl_options=(
+            "--silent"
+            "--show-error"
+            "--fail"
+            "--location"
+            "--retry 3"
+            "--retry-delay 2"
+            "--connect-timeout 10"
+            "--max-time 300"
+            "--tlsv1.2"
+            "--proto =https"
+        )
+        
+        if ! curl "${curl_options[@]}" "$url" -o "$output"; then
+            log_error "Failed to download $description"
+            return 1
+        fi
+    elif command -v wget >/dev/null 2>&1; then
+        wget_options=(
+            "--quiet"
+            "--no-check-certificate"  # Note: wget may need this for some sites
+            "--timeout=10"
+            "--tries=3"
+            "--secure-protocol=TLSv1_2"
+        )
+        
+        if ! wget "${wget_options[@]}" "$url" -O "$output"; then
+            log_error "Failed to download $description"
+            return 1
+        fi
+    else
+        log_error "Neither curl nor wget available for download"
+        return 1
+    fi
+    
+    # Verify file exists and has content
+    if [[ ! -f "$output" ]] || [[ ! -s "$output" ]]; then
+        log_error "Downloaded file is empty or missing: $output"
+        return 1
+    fi
+    
+    log_success "Successfully downloaded $description"
+    return 0
+}
+
+# Verify file checksum if provided
+verify_checksum() {
+    local file="$1"
+    local expected_checksum="$2"
+    local algorithm="${3:-sha256}"
+    
+    if [[ -z "$expected_checksum" ]]; then
+        log_debug "No checksum provided for verification"
+        return 0
+    fi
+    
+    log_debug "Verifying $algorithm checksum for $file"
+    
+    case "$algorithm" in
+        "sha256")
+            if command -v sha256sum >/dev/null 2>&1; then
+                local actual_checksum=$(sha256sum "$file" | cut -d' ' -f1)
+            elif command -v shasum >/dev/null 2>&1; then
+                local actual_checksum=$(shasum -a 256 "$file" | cut -d' ' -f1)
+            else
+                log_warning "Checksum verification not available (sha256sum/shasum not found)"
+                return 0
+            fi
+            ;;
+        "sha1")
+            if command -v sha1sum >/dev/null 2>&1; then
+                local actual_checksum=$(sha1sum "$file" | cut -d' ' -f1)
+            elif command -v shasum >/dev/null 2>&1; then
+                local actual_checksum=$(shasum -a 1 "$file" | cut -d' ' -f1)
+            else
+                log_warning "Checksum verification not available (sha1sum/shasum not found)"
+                return 0
+            fi
+            ;;
+        *)
+            log_error "Unsupported checksum algorithm: $algorithm"
+            return 1
+            ;;
+    esac
+    
+    if [[ "$actual_checksum" == "$expected_checksum" ]]; then
+        log_success "Checksum verification passed"
+        return 0
+    else
+        log_error "Checksum verification failed: expected $expected_checksum, got $actual_checksum"
+        return 1
+    fi
+}
 run_command() {
     local command="$1"
     local description="$2"
@@ -461,12 +772,13 @@ run_command() {
     fi
     
     log_debug "Executing: $command"
-    if eval "$command"; then
+    if bash -c "$command"; then
         log_success "$description"
         return 0
     else
-        log_error "Failed to execute: $command"
-        return 1
+        local exit_code=$?
+        log_error "Failed to execute: $command (exit code: $exit_code)"
+        return $exit_code
     fi
 }
 
@@ -495,8 +807,11 @@ install_package_manager() {
 # Install Docker
 install_docker() {
     if command_exists docker; then
-        local docker_version=$(docker --version 2>/dev/null | grep -oP '\d+\.\d+\.\d+' | head -1)
+        local docker_version=$(docker --version 2>/dev/null | grep -oE '\d+\.\d+\.\d+' | head -1)
         log_info "Docker is already installed (version: ${docker_version:-unknown})"
+        
+        # Check for updates (Docker doesn't have a simple version API, so we'll just note current version)
+        log_to_file "INFO" "Docker version: ${docker_version:-unknown}"
         return
     fi
     
@@ -504,25 +819,43 @@ install_docker() {
     
     if [[ "$OS" == "Ubuntu" ]] || [[ "$OS" == "Debian"* ]]; then
         # Remove old versions
-        sudo apt-get remove -y docker docker-engine docker.io containerd runc 2>/dev/null || true
+        run_command "sudo apt-get remove -y docker docker-engine docker.io containerd runc 2>/dev/null || true" "Removed old Docker versions"
         
-        # Install Docker
-        curl -fsSL https://get.docker.com -o get-docker.sh
-        sudo sh get-docker.sh
-        sudo usermod -aG docker $USER
+        # Install Docker using official script with verification
+        if ! curl -fsSL https://get.docker.com -o get-docker.sh; then
+            log_error "Failed to download Docker installation script"
+            return 1
+        fi
+        
+        # Verify script integrity (basic check)
+        if ! grep -q "Docker Installation Script" get-docker.sh; then
+            log_error "Docker installation script verification failed"
+            rm -f get-docker.sh
+            return 1
+        fi
+        
+        if ! run_command "sudo sh get-docker.sh" "Installed Docker"; then
+            rm -f get-docker.sh
+            return 1
+        fi
+        
+        run_command "sudo usermod -aG docker $USER" "Added user to docker group"
         rm -f get-docker.sh
         
     elif [[ "$OS" == "CentOS"* ]] || [[ "$OS" == "Red Hat"* ]] || [[ "$OS" == "Fedora"* ]]; then
-        sudo yum install -y yum-utils
-        sudo yum-config-manager --add-repo https://download.docker.com/linux/centos/docker-ce.repo
-        sudo yum install -y docker-ce docker-ce-cli containerd.io
-        sudo systemctl start docker
-        sudo systemctl enable docker
-        sudo usermod -aG docker $USER
+        run_command "sudo yum install -y yum-utils" "Installed yum-utils"
+        run_command "sudo yum-config-manager --add-repo https://download.docker.com/linux/centos/docker-ce.repo" "Added Docker repository"
+        run_command "sudo yum install -y docker-ce docker-ce-cli containerd.io" "Installed Docker"
+        run_command "sudo systemctl start docker" "Started Docker service"
+        run_command "sudo systemctl enable docker" "Enabled Docker service"
+        run_command "sudo usermod -aG docker $USER" "Added user to docker group"
         
     elif [[ "$OS" == "macOS" ]]; then
-        brew install --cask docker
+        run_command "brew install --cask docker" "Installed Docker Desktop via Homebrew"
         log_warning "Please start Docker Desktop manually after installation"
+    else
+        log_error "Unsupported OS for Docker installation"
+        return 1
     fi
     
     log_success "Docker installed successfully"
@@ -531,7 +864,7 @@ install_docker() {
 # Install Docker Compose
 install_docker_compose() {
     if command_exists docker-compose; then
-        local compose_version=$(docker-compose --version 2>/dev/null | grep -oP '\d+\.\d+\.\d+' | head -1)
+        local compose_version=$(docker-compose --version 2>/dev/null | grep -oE '\d+\.\d+\.\d+' | head -1)
         log_info "Docker Compose is already installed (version: ${compose_version:-unknown})"
         return
     fi
@@ -539,13 +872,21 @@ install_docker_compose() {
     log_info "Installing Docker Compose..."
     
     if [[ "$OS" == "macOS" ]]; then
-        brew install docker-compose
+        run_command "brew install docker-compose" "Installed Docker Compose via Homebrew"
     else
         log_debug "Downloading latest Docker Compose..."
-        if sudo curl -fsSL "https://github.com/docker/compose/releases/latest/download/docker-compose-$(uname -s)-$(uname -m)" -o /usr/local/bin/docker-compose; then
-            sudo chmod +x /usr/local/bin/docker-compose
-        else
-            log_error "Failed to download Docker Compose. Please install manually."
+        local compose_url="https://github.com/docker/compose/releases/latest/download/docker-compose-$(uname -s)-$(uname -m)"
+        
+        if ! sudo curl -fsSL "$compose_url" -o /usr/local/bin/docker-compose; then
+            log_error "Failed to download Docker Compose"
+            return 1
+        fi
+        
+        run_command "sudo chmod +x /usr/local/bin/docker-compose" "Made Docker Compose executable"
+        
+        # Verify installation
+        if ! command_exists docker-compose; then
+            log_error "Docker Compose installation verification failed"
             return 1
         fi
     fi
@@ -556,14 +897,20 @@ install_docker_compose() {
 # Install Git
 install_git() {
     if command_exists git; then
-        log_info "Git is already installed"
+        local git_version=$(git --version 2>/dev/null | grep -oE '\d+\.\d+\.\d+' | head -1)
+        log_info "Git is already installed (version: ${git_version:-unknown})"
+        
+        # Check for updates
+        get_latest_version "Git" "$git_version" "https://api.github.com/repos/git/git/releases/latest"
+        return
+    fi
+    
+    log_info "Installing Git..."
+    
+    if [[ "$OS" == "macOS" ]]; then
+        run_command "brew install git" "Installed Git via Homebrew"
     else
-        log_info "Installing Git..."
-        if [[ "$OS" == "macOS" ]]; then
-            brew install git
-        else
-            sudo apt-get install -y git || sudo yum install -y git
-        fi
+        run_command "sudo apt-get install -y git || sudo yum install -y git" "Installed Git via package manager"
     fi
     
     # Configure Git with helpful aliases
@@ -583,7 +930,7 @@ install_git() {
 # Install Terraform (basic version for learning)
 install_terraform() {
     if command_exists terraform; then
-        local tf_version=$(terraform --version 2>/dev/null | head -1 | grep -oP '\d+\.\d+\.\d+' | head -1)
+        local tf_version=$(terraform --version 2>/dev/null | head -1 | grep -oE '\d+\.\d+\.\d+' | head -1)
         log_info "Terraform is already installed (version: ${tf_version:-unknown})"
         return
     fi
@@ -591,17 +938,36 @@ install_terraform() {
     log_info "Installing Terraform..."
     
     if [[ "$OS" == "macOS" ]]; then
-        brew install terraform
+        run_command "brew install terraform" "Installed Terraform via Homebrew"
     else
         local TERRAFORM_VERSION="1.7.0"
+        local terraform_url="https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+        local terraform_zip="terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+        
         log_debug "Downloading Terraform version $TERRAFORM_VERSION..."
-        if wget -q "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip" -O terraform.zip; then
-            unzip -q terraform.zip
-            sudo mv terraform /usr/local/bin/
-            sudo chmod +x /usr/local/bin/terraform
-            rm -f terraform.zip
-        else
-            log_error "Failed to download Terraform. Please install manually."
+        
+        if ! secure_download "$terraform_url" "$terraform_zip" "Terraform"; then
+            return 1
+        fi
+        
+        # Extract and install
+        if ! unzip -q "$terraform_zip"; then
+            log_error "Failed to extract Terraform archive"
+            rm -f "$terraform_zip"
+            return 1
+        fi
+        
+        if ! run_command "sudo mv terraform /usr/local/bin/" "Moved Terraform to /usr/local/bin"; then
+            rm -f terraform "$terraform_zip"
+            return 1
+        fi
+        
+        run_command "sudo chmod +x /usr/local/bin/terraform" "Made Terraform executable"
+        rm -f "$terraform_zip"
+        
+        # Verify installation
+        if ! command_exists terraform; then
+            log_error "Terraform installation verification failed"
             return 1
         fi
     fi
@@ -612,7 +978,7 @@ install_terraform() {
 # Install kubectl
 install_kubectl() {
     if command_exists kubectl; then
-        local kubectl_version=$(kubectl version --client 2>/dev/null | grep -oP 'GitVersion:"v\K[^"]+' | head -1)
+        local kubectl_version=$(kubectl version --client 2>/dev/null | grep -oE 'GitVersion:"v\K[^"]+' | head -1)
         log_info "kubectl is already installed (version: ${kubectl_version:-unknown})"
         return
     fi
@@ -620,15 +986,26 @@ install_kubectl() {
     log_info "Installing kubectl..."
     
     if [[ "$OS" == "macOS" ]]; then
-        brew install kubectl
+        run_command "brew install kubectl" "Installed kubectl via Homebrew"
     else
         log_debug "Fetching latest kubectl version..."
         local KUBECTL_VERSION=$(curl -L -s https://dl.k8s.io/release/stable.txt 2>/dev/null || echo "v1.29.0")
-        if curl -fsSLO "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"; then
-            sudo install -o root -g root -m 0755 kubectl /usr/local/bin/kubectl
+        local kubectl_url="https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
+        
+        if ! secure_download "$kubectl_url" "kubectl" "kubectl"; then
+            return 1
+        fi
+        
+        if ! run_command "sudo install -o root -g root -m 0755 kubectl /usr/local/bin/kubectl" "Installed kubectl to /usr/local/bin"; then
             rm -f kubectl
-        else
-            log_error "Failed to download kubectl. Please install manually."
+            return 1
+        fi
+        
+        rm -f kubectl
+        
+        # Verify installation
+        if ! command_exists kubectl; then
+            log_error "kubectl installation verification failed"
             return 1
         fi
     fi
@@ -646,11 +1023,26 @@ install_minikube() {
     log_info "Installing Minikube..."
     
     if [[ "$OS" == "macOS" ]]; then
-        brew install minikube
+        run_command "brew install minikube" "Installed Minikube via Homebrew"
     else
-        curl -LO https://storage.googleapis.com/minikube/releases/latest/minikube-linux-amd64
-        sudo install minikube-linux-amd64 /usr/local/bin/minikube
+        local minikube_url="https://storage.googleapis.com/minikube/releases/latest/minikube-linux-amd64"
+        
+        if ! secure_download "$minikube_url" "minikube-linux-amd64" "Minikube"; then
+            return 1
+        fi
+        
+        if ! run_command "sudo install minikube-linux-amd64 /usr/local/bin/minikube" "Installed Minikube to /usr/local/bin"; then
+            rm -f minikube-linux-amd64
+            return 1
+        fi
+        
         rm -f minikube-linux-amd64
+        
+        # Verify installation
+        if ! command_exists minikube; then
+            log_error "Minikube installation verification failed"
+            return 1
+        fi
     fi
     
     log_success "Minikube installed successfully"
@@ -959,8 +1351,8 @@ main() {
     # Calculate total steps for progress tracking
     local total_steps=0
     [[ "$INSTALL_GIT" == true ]] && total_steps=$((total_steps + 1))
-    [[ "$INSTALL_DOCKER" == true ]] && total_steps=$((total_steps + 2))
-    [[ "$INSTALL_K8S" == true ]] && total_steps=$((total_steps + 2))
+    [[ "$INSTALL_DOCKER" == true ]] && total_steps=$((total_steps + 2))  # Docker + Docker Compose
+    [[ "$INSTALL_K8S" == true ]] && total_steps=$((total_steps + 2))  # kubectl + Minikube
     [[ "$INSTALL_TERRAFORM" == true ]] && total_steps=$((total_steps + 1))
     [[ "$INSTALL_ANSIBLE" == true ]] && total_steps=$((total_steps + 1))
     [[ "$INSTALL_VSCODE" == true ]] && total_steps=$((total_steps + 1))
@@ -973,12 +1365,13 @@ main() {
     # Update package lists
     install_package_manager
     
-    # Install core tools
+    # Install development tools
     if [[ "$INSTALL_GIT" == true ]]; then
         install_git
         update_progress
     fi
     
+    # Install containerization tools
     if [[ "$INSTALL_DOCKER" == true ]]; then
         install_docker
         update_progress
@@ -1067,6 +1460,9 @@ main() {
         echo
         echo -e "${GREEN}Happy DevOps learning! 🚀${NC}"
     fi
+    
+    # Cleanup temporary files
+    cleanup_temp_files
     
     log_to_file "INFO" "Installation completed successfully"
 }

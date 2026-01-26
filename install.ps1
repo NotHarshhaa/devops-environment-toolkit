@@ -6,7 +6,7 @@
 # Set execution policy for current session
 Set-ExecutionPolicy -ExecutionPolicy Bypass -Scope Process -Force
 
-# Global variables
+# Global variables with consistent naming
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $LogFile = "$env:USERPROFILE\.devops-toolkit-install.log"
 $BackupDir = "$env:USERPROFILE\.devops-toolkit-backup"
@@ -15,6 +15,20 @@ $Verbose = $false
 $DryRun = $false
 $SkipConfirmation = $false
 $SelectiveInstall = $false
+
+# Installation flags (consistent naming)
+$InstallGit = $false
+$InstallDocker = $false
+$InstallK8s = $false
+$InstallTerraform = $false
+$InstallAnsible = $false
+$InstallVSCode = $false
+$InstallAwsCli = $false
+$InstallAzureCli = $false
+
+# System information
+$OSVersion = $null
+$OSName = ""
 
 # Colors for output
 $Red = "Red"
@@ -91,7 +105,85 @@ function Update-Progress {
     Write-Host "]" -NoNewline
 }
 
-# Error handling and recovery
+# Rollback and cleanup functionality
+function Invoke-RollbackInstallation {
+    Write-Info "Rolling back installation..."
+    
+    # Remove installed packages based on what was attempted
+    if ($InstallDocker) {
+        Write-Info "Removing Docker packages..."
+        Invoke-Command "choco uninstall docker-desktop docker-compose -y" "Removed Docker packages" 2>$null
+    }
+    
+    if ($InstallK8s) {
+        Write-Info "Removing Kubernetes tools..."
+        Invoke-Command "choco uninstall kubernetes-cli minikube -y" "Removed Kubernetes tools" 2>$null
+    }
+    
+    if ($InstallTerraform) {
+        Write-Info "Removing Terraform..."
+        Invoke-Command "choco uninstall terraform -y" "Removed Terraform" 2>$null
+    }
+    
+    if ($InstallAnsible) {
+        Write-Info "Removing Ansible..."
+        Invoke-Command "choco uninstall ansible -y" "Removed Ansible" 2>$null
+    }
+    
+    if ($InstallVSCode) {
+        Write-Info "Removing VS Code..."
+        Invoke-Command "choco uninstall vscode -y" "Removed VS Code" 2>$null
+    }
+    
+    if ($InstallAwsCli) {
+        Write-Info "Removing AWS CLI..."
+        Invoke-Command "choco uninstall awscli -y" "Removed AWS CLI" 2>$null
+    }
+    
+    if ($InstallAzureCli) {
+        Write-Info "Removing Azure CLI..."
+        Invoke-Command "choco uninstall azure-cli -y" "Removed Azure CLI" 2>$null
+    }
+    
+    # Remove configuration directories if they were created
+    if (Test-Path "$env:USERPROFILE\.devops-toolkit") {
+        Write-Info "Removing configuration directories..."
+        Remove-Item -Path "$env:USERPROFILE\.devops-toolkit" -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    
+    # Restore from backup if available
+    $BackupPath = "$BackupDir\$InstallTimestamp"
+    if (Test-Path $BackupPath) {
+        Write-Info "Restoring from backup..."
+        Restore-Backup $BackupPath
+    }
+    
+    Write-Success "Rollback completed"
+}
+
+# Cleanup temporary files
+function Remove-TempFiles {
+    Write-Debug "Cleaning up temporary files..."
+    
+    # Remove common temporary files
+    $tempFiles = @(
+        "$env:USERPROFILE\get-docker.sh",
+        "$env:USERPROFILE\terraform.zip",
+        "$env:USERPROFILE\kubectl.exe",
+        "$env:USERPROFILE\minikube.exe",
+        "$env:USERPROFILE\terraform.exe"
+    )
+    
+    foreach ($file in $tempFiles) {
+        if (Test-Path $file) {
+            Remove-Item -Path $file -Force -ErrorAction SilentlyContinue
+        }
+    }
+    
+    Write-Debug "Temporary files cleaned up"
+}
+
+# Enhanced error handling and recovery
 function Handle-Error {
     param(
         [string]$ErrorMessage,
@@ -102,6 +194,17 @@ function Handle-Error {
     Write-LogFile "ERROR" "Installation failed: $ErrorMessage (Command: $Command)"
     
     Write-Host "Installation failed! Check the log file: $LogFile" -ForegroundColor $Red
+    
+    # Offer rollback option
+    if (-not $DryRun) {
+        Write-Host ""
+        $Response = Read-Host "Do you want to rollback the installation? (y/N)"
+        if ($Response -eq "y" -or $Response -eq "Y") {
+            Invoke-RollbackInstallation
+        }
+    }
+    
+    Remove-TempFiles
     Write-Host "You can try to recover by running: $($MyInvocation.MyCommand.Path) -Recover" -ForegroundColor $Yellow
     exit 1
 }
@@ -217,6 +320,107 @@ function Test-SystemCompatibility {
     return $true
 }
 
+# Input validation functions
+function Test-ValidInput {
+    param(
+        [string]$Input,
+        [string]$Pattern,
+        [string]$Description
+    )
+    
+    if ([string]::IsNullOrWhiteSpace($Input)) {
+        Write-Error "Empty input not allowed for $Description"
+        return $false
+    }
+    
+    if ($Pattern -and $Input -notmatch $Pattern) {
+        Write-Error "Invalid input format for $Description: $Input"
+        return $false
+    }
+    
+    # Check for potentially dangerous characters
+    if ($Input -match '[;&|`$(){}\[\]]') {
+        Write-Error "Potentially dangerous characters detected in $Description"
+        return $false
+    }
+    
+    return $true
+}
+
+function Get-SafePath {
+    param([string]$Path)
+    # Remove potentially dangerous characters
+    return $Path -replace '[;&|`$(){}\[\]]', '' -replace '\.', '/'
+}
+
+# Version checking and update mechanisms
+function Get-LatestVersion {
+    param(
+        [string]$ToolName,
+        [string]$CurrentVersion,
+        [string]$VersionUrl
+    )
+    
+    Write-Debug "Checking for latest version of $ToolName..."
+    
+    if ([string]::IsNullOrWhiteSpace($VersionUrl)) {
+        Write-Debug "No version URL provided for $ToolName"
+        return
+    }
+    
+    try {
+        $latestVersion = Invoke-RestMethod -Uri $VersionUrl -TimeoutSec 10 -ErrorAction Stop
+        if ($latestVersion -is [array]) {
+            $latestVersion = $latestVersion[0]
+        }
+        
+        # Clean version string (remove 'v' prefix if present)
+        $latestVersion = $latestVersion -replace '^v', ''
+        $currentVersion = $CurrentVersion -replace '^v', ''
+        
+        if ($currentVersion -ne $latestVersion) {
+            Write-Info "$ToolName update available: $currentVersion → $latestVersion"
+            Write-LogFile "INFO" "$ToolName update available: $currentVersion → $latestVersion"
+        } else {
+            Write-Debug "$ToolName is up to date: $currentVersion"
+        }
+    }
+    catch {
+        Write-Debug "Could not retrieve latest version for $ToolName`: $($_.Exception.Message)"
+    }
+}
+
+# Version comparison function
+function Compare-Version {
+    param(
+        [string]$Version1,
+        [string]$Version2
+    )
+    
+    if ($Version1 -eq $Version2) {
+        return 0  # Equal
+    }
+    
+    # Split versions into arrays
+    $v1Parts = $Version1 -split '\.'
+    $v2Parts = $Version2 -split '\.'
+    
+    # Compare each part
+    $maxLength = [Math]::Max($v1Parts.Length, $v2Parts.Length)
+    for ($i = 0; $i -lt $maxLength; $i++) {
+        $v1Part = if ($i -lt $v1Parts.Length) { [int]$v1Parts[$i] } else { 0 }
+        $v2Part = if ($i -lt $v2Parts.Length) { [int]$v2Parts[$i] } else { 0 }
+        
+        if ($v1Part -gt $v2Part) {
+            return 1  # Version1 > Version2
+        } elseif ($v1Part -lt $v2Part) {
+            return 2  # Version1 < Version2
+        }
+    }
+    
+    return 0  # Equal
+}
+
 # Enhanced logging functions with file logging
 function Write-Info {
     param([string]$Message)
@@ -328,36 +532,55 @@ function Show-InteractiveMenu {
     }
     
     Write-Host ""
-    $Choices = Read-Host "Enter your choice (comma-separated for multiple)"
-    
-    # Process choices
-    $ChoiceArray = $Choices -split ","
-    foreach ($Choice in $ChoiceArray) {
-        $Choice = $Choice.Trim()
-        switch ($Choice) {
-            "1" { $script:InstallGit = $true }
-            "2" { $script:InstallDocker = $true }
-            "3" { $script:InstallK8s = $true }
-            "4" { $script:InstallTerraform = $true }
-            "5" { $script:InstallAnsible = $true }
-            "6" { $script:InstallVSCode = $true }
-            "7" { $script:InstallAwsCli = $true }
-            "8" { $script:InstallAzureCli = $true }
-            "9" { 
-                $script:InstallGit = $true
-                $script:InstallDocker = $true
-                $script:InstallK8s = $true
-                $script:InstallTerraform = $true
-                $script:InstallAnsible = $true
-                $script:InstallVSCode = $true
-                $script:InstallAwsCli = $true
-                $script:InstallAzureCli = $true
+    while ($true) {
+        $Choices = Read-Host "Enter your choice (comma-separated for multiple)"
+        
+        # Validate input
+        if (-not (Test-ValidInput -Input $Choices -Pattern "^[0-9, ]+$" -Description "menu choices")) {
+            Write-Host "Invalid input. Please enter numbers only (e.g., 1,2,3 or 9)." -ForegroundColor $Red
+            continue
+        }
+        
+        # Process choices
+        $ChoiceArray = $Choices -split ","
+        $ValidChoices = $true
+        
+        foreach ($Choice in $ChoiceArray) {
+            $Choice = $Choice.Trim()
+            switch ($Choice) {
+                "1" { $script:InstallGit = $true }
+                "2" { $script:InstallDocker = $true }
+                "3" { $script:InstallK8s = $true }
+                "4" { $script:InstallTerraform = $true }
+                "5" { $script:InstallAnsible = $true }
+                "6" { $script:InstallVSCode = $true }
+                "7" { $script:InstallAwsCli = $true }
+                "8" { $script:InstallAzureCli = $true }
+                "9" { 
+                    $script:InstallGit = $true
+                    $script:InstallDocker = $true
+                    $script:InstallK8s = $true
+                    $script:InstallTerraform = $true
+                    $script:InstallAnsible = $true
+                    $script:InstallVSCode = $true
+                    $script:InstallAwsCli = $true
+                    $script:InstallAzureCli = $true
+                }
+                "0" { 
+                    Write-Info "Installation cancelled by user"
+                    exit 0
+                }
+                default { 
+                    Write-Warning "Invalid choice: $Choice"
+                    $ValidChoices = $false
+                }
             }
-            "0" { 
-                Write-Info "Installation cancelled by user"
-                exit 0
-            }
-            default { Write-Warning "Invalid choice: $Choice" }
+        }
+        
+        if ($ValidChoices) {
+            break
+        } else {
+            Write-Host "Some choices were invalid. Please try again." -ForegroundColor $Red
         }
     }
 }
@@ -391,14 +614,124 @@ function Confirm-Installation {
     Write-Host "  • Dry run: $DryRun" -ForegroundColor $Yellow
     
     Write-Host ""
-    $Response = Read-Host "Do you want to proceed with the installation? (y/N)"
-    if ($Response -ne "y" -and $Response -ne "Y") {
-        Write-Info "Installation cancelled by user"
-        exit 0
+    while ($true) {
+        $Response = Read-Host "Do you want to proceed with the installation? (y/N)"
+        
+        # Validate input
+        if ([string]::IsNullOrWhiteSpace($Response)) {
+            $Response = "n"
+        }
+        
+        if ($Response -eq "y" -or $Response -eq "Y") {
+            break
+        } elseif ($Response -eq "n" -or $Response -eq "N" -or $Response -eq "n") {
+            Write-Info "Installation cancelled by user"
+            exit 0
+        } else {
+            Write-Host "Invalid input. Please enter 'y' or 'n'." -ForegroundColor $Red
+        }
     }
 }
 
-# Enhanced installation functions with dry-run support
+# Secure download function with verification
+function Invoke-SecureDownload {
+    param(
+        [string]$Url,
+        [string]$Output,
+        [string]$Description
+    )
+    
+    Write-Debug "Downloading: $Url"
+    
+    try {
+        # Use Invoke-WebRequest with security options
+        $webClient = New-Object System.Net.WebClient
+        $webClient.SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
+        
+        # Set timeout
+        $webClient.Timeout = 300000  # 5 minutes
+        
+        # Download with retry logic
+        $maxRetries = 3
+        $retryCount = 0
+        
+        while ($retryCount -lt $maxRetries) {
+            try {
+                $webClient.DownloadFile($Url, $Output)
+                break
+            }
+            catch {
+                $retryCount++
+                if ($retryCount -eq $maxRetries) {
+                    throw
+                }
+                Write-Debug "Download attempt $retryCount failed, retrying..."
+                Start-Sleep -Seconds 2
+            }
+        }
+        
+        # Verify file exists and has content
+        if (-not (Test-Path $Output) -or ((Get-Item $Output).Length -eq 0)) {
+            Write-Error "Downloaded file is empty or missing: $Output"
+            return $false
+        }
+        
+        Write-Success "Successfully downloaded $Description"
+        return $true
+    }
+    catch {
+        Write-Error "Failed to download $Description`: $($_.Exception.Message)"
+        return $false
+    }
+    finally {
+        if ($webClient) {
+            $webClient.Dispose()
+        }
+    }
+}
+
+# Verify file checksum if provided
+function Test-FileChecksum {
+    param(
+        [string]$File,
+        [string]$ExpectedChecksum,
+        [string]$Algorithm = "SHA256"
+    )
+    
+    if ([string]::IsNullOrWhiteSpace($ExpectedChecksum)) {
+        Write-Debug "No checksum provided for verification"
+        return $true
+    }
+    
+    Write-Debug "Verifying $Algorithm checksum for $File"
+    
+    try {
+        $fileStream = [System.IO.File]::OpenRead($File)
+        $hashAlgorithm = [System.Security.Cryptography.HashAlgorithm]::Create($Algorithm)
+        $hashBytes = $hashAlgorithm.ComputeHash($fileStream)
+        $actualChecksum = [System.BitConverter]::ToString($hashBytes).Replace("-", "").ToLowerInvariant()
+        
+        if ($actualChecksum -eq $ExpectedChecksum.ToLowerInvariant()) {
+            Write-Success "Checksum verification passed"
+            return $true
+        } else {
+            Write-Error "Checksum verification failed: expected $ExpectedChecksum, got $actualChecksum"
+            return $false
+        }
+    }
+    catch {
+        Write-Error "Checksum verification failed: $($_.Exception.Message)"
+        return $false
+    }
+    finally {
+        if ($fileStream) {
+            $fileStream.Close()
+        }
+        if ($hashAlgorithm) {
+            $hashAlgorithm.Dispose()
+        }
+    }
+}
 function Invoke-Command {
     param(
         [string]$Command,
@@ -413,12 +746,16 @@ function Invoke-Command {
     
     Write-Debug "Executing: $Command"
     try {
-        Invoke-Expression $Command
+        $result = Invoke-Expression $Command
+        if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne $null) {
+            Write-Error "Failed to execute: $Command (exit code: $LASTEXITCODE)"
+            return $false
+        }
         Write-Success $Description
         return $true
     }
     catch {
-        Write-Error "Failed to execute: $Command"
+        Write-Error "Failed to execute: $Command - $($_.Exception.Message)"
         return $false
     }
 }
@@ -460,26 +797,30 @@ function Install-Git {
         if ($gitVersion) {
             $version = ($gitVersion -replace "git version ", "").Trim()
             Write-Info "Git is already installed (version: $version)"
+            
+            # Check for updates
+            Get-LatestVersion -ToolName "Git" -CurrentVersion $version -VersionUrl "https://api.github.com/repos/git/git/releases/latest"
         } else {
             Write-Info "Git is already installed"
         }
-    } else {
-        Write-Info "Installing Git..."
-        choco install git -y
+        return
     }
     
-    # Configure Git with helpful aliases
-    Write-Info "Configuring Git aliases..."
-    git config --global alias.st status
-    git config --global alias.co checkout
-    git config --global alias.br branch
-    git config --global alias.ci commit
-    git config --global alias.unstage 'reset HEAD --'
-    git config --global alias.last 'log -1 HEAD'
-    git config --global alias.visual '!gitk'
-    git config --global alias.lg "log --color --graph --pretty=format:'%Cred%h%Creset -%C(yellow)%d%Creset %s %Cgreen(%cr) %C(bold blue)<%an>%Creset' --abbrev-commit"
-    
-    Write-Success "Git configured successfully"
+    Write-Info "Installing Git..."
+    if (Invoke-Command "choco install git -y" "Installed Git") {
+        # Configure Git with helpful aliases
+        Write-Info "Configuring Git aliases..."
+        git config --global alias.st status
+        git config --global alias.co checkout
+        git config --global alias.br branch
+        git config --global alias.ci commit
+        git config --global alias.unstage 'reset HEAD --'
+        git config --global alias.last 'log -1 HEAD'
+        git config --global alias.visual '!gitk'
+        git config --global alias.lg "log --color --graph --pretty=format:'%Cred%h%Creset -%C(yellow)%d%Creset %s %Cgreen(%cr) %C(bold blue)<%an>%Creset' --abbrev-commit"
+        
+        Write-Success "Git configured successfully"
+    }
 }
 
 # Install Docker Desktop
@@ -489,6 +830,9 @@ function Install-DockerDesktop {
         if ($dockerVersion) {
             $version = ($dockerVersion -replace "Docker version ", "" -replace ",.*", "").Trim()
             Write-Info "Docker is already installed (version: $version)"
+            
+            # Check for updates (Docker doesn't have a simple version API, so we'll just note current version)
+            Write-LogFile "INFO" "Docker version: $version"
         } else {
             Write-Info "Docker is already installed"
         }
@@ -497,13 +841,45 @@ function Install-DockerDesktop {
     
     Write-Info "Installing Docker Desktop..."
     try {
-        choco install docker-desktop -y
-        Write-Warning "Please restart your computer and start Docker Desktop manually after installation"
-        Write-Success "Docker Desktop installed successfully"
+        if (Invoke-Command "choco install docker-desktop -y" "Installed Docker Desktop") {
+            Write-Warning "Please restart your computer and start Docker Desktop manually after installation"
+            Write-Success "Docker Desktop installed successfully"
+        } else {
+            throw "Chocolatey installation failed"
+        }
     }
     catch {
         Write-Error "Failed to install Docker Desktop: $($_.Exception.Message)"
         Write-Warning "Please install Docker Desktop manually from https://www.docker.com/products/docker-desktop"
+        return $false
+    }
+}
+
+# Install Docker Compose
+function Install-DockerCompose {
+    if (Test-CommandExists "docker-compose") {
+        $composeVersion = docker-compose --version 2>$null
+        if ($composeVersion) {
+            $version = ($composeVersion -replace "Docker Compose version ", "" -replace ",.*", "").Trim()
+            Write-Info "Docker Compose is already installed (version: $version)"
+        } else {
+            Write-Info "Docker Compose is already installed"
+        }
+        return
+    }
+    
+    Write-Info "Installing Docker Compose..."
+    try {
+        if (Invoke-Command "choco install docker-compose -y" "Installed Docker Compose") {
+            Write-Success "Docker Compose installed successfully"
+        } else {
+            throw "Chocolatey installation failed"
+        }
+    }
+    catch {
+        Write-Error "Failed to install Docker Compose: $($_.Exception.Message)"
+        Write-Warning "Please install Docker Compose manually from https://docs.docker.com/compose/install/"
+        return $false
     }
 }
 
@@ -528,9 +904,18 @@ function Install-Minikube {
     }
     
     Write-Info "Installing Minikube..."
-    choco install minikube -y
-    
-    Write-Success "Minikube installed successfully"
+    try {
+        if (Invoke-Command "choco install minikube -y" "Installed Minikube") {
+            Write-Success "Minikube installed successfully"
+        } else {
+            throw "Chocolatey installation failed"
+        }
+    }
+    catch {
+        Write-Error "Failed to install Minikube: $($_.Exception.Message)"
+        Write-Warning "Please install Minikube manually from https://minikube.sigs.k8s.io/docs/start/"
+        return $false
+    }
 }
 
 # Install Ansible
@@ -561,12 +946,16 @@ function Install-Terraform {
     
     Write-Info "Installing Terraform..."
     try {
-        choco install terraform -y
-        Write-Success "Terraform installed successfully"
+        if (Invoke-Command "choco install terraform -y" "Installed Terraform") {
+            Write-Success "Terraform installed successfully"
+        } else {
+            throw "Chocolatey installation failed"
+        }
     }
     catch {
         Write-Error "Failed to install Terraform: $($_.Exception.Message)"
         Write-Warning "Please install Terraform manually from https://www.terraform.io/downloads"
+        return $false
     }
 }
 
@@ -590,12 +979,16 @@ function Install-Kubectl {
     
     Write-Info "Installing kubectl..."
     try {
-        choco install kubernetes-cli -y
-        Write-Success "kubectl installed successfully"
+        if (Invoke-Command "choco install kubernetes-cli -y" "Installed kubectl") {
+            Write-Success "kubectl installed successfully"
+        } else {
+            throw "Chocolatey installation failed"
+        }
     }
     catch {
         Write-Error "Failed to install kubectl: $($_.Exception.Message)"
         Write-Warning "Please install kubectl manually from https://kubernetes.io/docs/tasks/tools/"
+        return $false
     }
 }
 
@@ -928,11 +1321,11 @@ function Main {
     # Calculate total steps for progress tracking
     $TotalSteps = 0
     if ($InstallGit) { $TotalSteps += 1 }
-    if ($InstallDocker) { $TotalSteps += 1 }
-    if ($InstallK8s) { $TotalSteps += 2 }
+    if ($InstallDocker) { $TotalSteps += 2 }  # Docker + Docker Compose
+    if ($InstallK8s) { $TotalSteps += 2 }  # kubectl + Minikube
     if ($InstallTerraform) { $TotalSteps += 1 }
     if ($InstallAnsible) { $TotalSteps += 1 }
-    if ($InstallVSCode) { $TotalSteps += 1 }
+    if ($InstallVSCode) { $TotalSteps += 2 }  # VS Code + extensions
     if ($InstallAwsCli) { $TotalSteps += 1 }
     if ($InstallAzureCli) { $TotalSteps += 1 }
     $TotalSteps += 3 # Chocolatey, configs, health checks
@@ -943,14 +1336,17 @@ function Main {
     Install-Chocolatey
     Update-Progress
     
-    # Install core tools
+    # Install development tools
     if ($InstallGit) {
         Install-Git
         Update-Progress
     }
     
+    # Install containerization tools
     if ($InstallDocker) {
         Install-DockerDesktop
+        Update-Progress
+        Install-DockerCompose
         Update-Progress
     }
     
@@ -996,6 +1392,7 @@ function Main {
     # Install VS Code extensions
     if ($InstallVSCode) {
         Install-VSCodeExtensions
+        Update-Progress
     }
     
     # Run health checks
@@ -1040,6 +1437,9 @@ function Main {
         Write-Host ""
         Write-Host "Happy DevOps learning! 🚀" -ForegroundColor $Green
     }
+    
+    # Cleanup temporary files
+    Remove-TempFiles
     
     Write-LogFile "INFO" "Installation completed successfully"
 }
