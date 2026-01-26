@@ -8,57 +8,77 @@ import {
   Code,
   Database,
   ChevronRight,
+  Lock,
+  Activity,
+  CheckCircle,
+  AlertTriangle,
 } from "lucide-react";
 
 const Features = () => {
   const features = [
     {
-      icon: Zap,
-      title: "Lightning Fast Local Setup",
+      icon: Lock,
+      title: "Enterprise-Grade Security",
       description:
-        "Get your entire DevOps environment running on your local machine in under 5 minutes with our optimized installation scripts.",
-      iconColor: "text-yellow-500 dark:text-yellow-400",
-      bgColor: "bg-yellow-50 dark:bg-yellow-900/20",
+        "TLS verification, credential scanning, and automatic rollback protection with comprehensive security validation.",
+      iconColor: "text-red-500 dark:text-red-400",
+      bgColor: "bg-red-50 dark:bg-red-900/20",
     },
     {
-      icon: Shield,
-      title: "Beginner-Safe Configuration",
+      icon: Activity,
+      title: "Advanced Health Monitoring",
       description:
-        "All tools come pre-configured with beginner-friendly settings and security best practices.",
-      iconColor: "text-green-500 dark:text-green-400",
-      bgColor: "bg-green-50 dark:bg-green-900/20",
-    },
-    {
-      icon: Clock,
-      title: "Skip the Setup Hassle",
-      description:
-        "Skip weeks of manual configuration and environment setup. Focus on learning DevOps instead of fighting with installations.",
+        "Real-time diagnostics, automated health checks, and JSON reporting for CI/CD integration.",
       iconColor: "text-blue-500 dark:text-blue-400",
       bgColor: "bg-blue-50 dark:bg-blue-900/20",
     },
     {
-      icon: Users,
-      title: "Learning Community",
+      icon: CheckCircle,
+      title: "Enhanced Reliability",
       description:
-        "Join thousands of beginners learning DevOps together. Consistent environments for collaborative learning.",
+        "Automatic backup creation, rollback capabilities, and comprehensive error recovery mechanisms.",
+      iconColor: "text-green-500 dark:text-green-400",
+      bgColor: "bg-green-50 dark:bg-green-900/20",
+    },
+    {
+      icon: Zap,
+      title: "Lightning Fast Setup",
+      description:
+        "Get your entire DevOps environment running on your local machine in under 5 minutes with enhanced installer.",
+      iconColor: "text-yellow-500 dark:text-yellow-400",
+      bgColor: "bg-yellow-50 dark:bg-yellow-900/20",
+    },
+    {
+      icon: Users,
+      title: "Collaborative Learning",
+      description:
+        "Consistent environments with version checking and update notifications for team collaboration.",
       iconColor: "text-purple-500 dark:text-purple-400",
       bgColor: "bg-purple-50 dark:bg-purple-900/20",
     },
     {
       icon: Code,
-      title: "Beginner-First Design",
+      title: "Production-Ready Tools",
       description:
-        "Built by DevOps practitioners, for beginners. Every tool is configured with learning and ease-of-use in mind.",
+        "Enterprise-grade configurations with security best practices and production readiness.",
       iconColor: "text-pink-500 dark:text-pink-400",
       bgColor: "bg-pink-50 dark:bg-pink-900/20",
     },
     {
       icon: Database,
-      title: "Complete Learning Stack",
+      title: "Complete Automation Stack",
       description:
-        "From containers to monitoring, CI/CD to databases - everything you need to start your DevOps learning journey.",
+        "From containers to monitoring, CI/CD to databases - everything for modern DevOps workflows.",
       iconColor: "text-orange-500 dark:text-orange-400",
       bgColor: "bg-orange-50 dark:bg-orange-900/20",
+    },
+    {
+      icon: AlertTriangle,
+      title: "Security Compliance",
+      description:
+        "Built-in security scanning, permission validation, and compliance checking features.",
+      iconColor: "text-indigo-500 dark:text-indigo-400",
+      bgColor: "bg-indigo-50 dark:bg-indigo-900/20",
     },
   ];
 
@@ -80,13 +100,13 @@ const Features = () => {
           </div>
 
           <h2 className="text-3xl md:text-4xl lg:text-5xl font-bold mb-6 text-modern-text dark:text-modern-dark-text font-display">
-            Designed for the DevOps{" "}
-            <span className="gradient-text">Learning Journey</span>
+            Enterprise-Grade Features for
+            <span className="gradient-text">Secure DevOps</span>
           </h2>
 
           <p className="text-lg md:text-xl text-modern-text-light dark:text-modern-dark-text-dim max-w-3xl mx-auto">
-            Experience the power of modern DevOps tools with a beginner-friendly
-            approach that makes learning feel effortless.
+            Experience the power of modern DevOps tools with enterprise-grade security,
+            reliability, and monitoring designed for production environments.
           </p>
         </motion.div>
 

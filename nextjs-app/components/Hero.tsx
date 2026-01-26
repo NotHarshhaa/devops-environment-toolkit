@@ -7,6 +7,10 @@ import {
   Terminal,
   Shield,
   Cloud,
+  Lock,
+  Activity,
+  CheckCircle,
+  AlertCircle,
 } from "lucide-react";
 
 const Hero = () => {
@@ -32,7 +36,7 @@ const Hero = () => {
             >
               <span className="inline-block w-2 h-2 rounded-full bg-modern-primary dark:bg-modern-dark-primary"></span>
               <span className="text-sm font-medium">
-                Version 2.0.2 Released
+                Enterprise-Grade v2.0.0
               </span>
             </motion.div>
 
@@ -42,9 +46,9 @@ const Hero = () => {
               transition={{ duration: 0.5, delay: 0.2 }}
               className="text-4xl sm:text-5xl lg:text-6xl font-bold leading-tight mb-6 text-modern-text dark:text-modern-dark-text font-display"
             >
-              <span className="block mb-2">Your complete</span>
+              <span className="block mb-2">Enterprise-grade</span>
               <span className="gradient-text">DevOps Environment</span>
-              <span className="block mt-2">in one click.</span>
+              <span className="block mt-2">with advanced security</span>
             </motion.h1>
 
             <motion.p
@@ -53,9 +57,10 @@ const Hero = () => {
               transition={{ duration: 0.5, delay: 0.3 }}
               className="text-lg text-modern-text-light dark:text-modern-dark-text-dim mb-8 max-w-lg"
             >
-              Get all essential tools installed and configured on your local
-              machine in minutes! Perfect for beginners starting their DevOps
-              learning journey.
+              Get all essential tools installed, configured, and verified on your
+              local machine with enterprise-grade security, rollback capabilities,
+              and automated health checks! Perfect for beginners starting their
+              secure DevOps learning journey.
             </motion.p>
 
             <motion.div
@@ -113,7 +118,7 @@ const Hero = () => {
                       animate={{ opacity: 1 }}
                       transition={{ duration: 0.3, delay: 0.8 }}
                     >
-                      <span className="text-white">./install.sh</span>
+                      <span className="text-white">./install.sh --security</span>
                     </motion.div>
                   </div>
                 </div>
@@ -124,7 +129,7 @@ const Hero = () => {
                   transition={{ duration: 0.3, delay: 1.1 }}
                   className="ml-4 mb-3 text-gray-400"
                 >
-                  ✓ Checking system compatibility...
+                  ✓ TLS certificate verification enabled
                 </motion.div>
 
                 <motion.div
@@ -133,7 +138,7 @@ const Hero = () => {
                   transition={{ duration: 0.3, delay: 1.4 }}
                   className="ml-4 mb-3 text-gray-400"
                 >
-                  ✓ Docker installed successfully
+                  ✓ Security scanning and validation
                 </motion.div>
 
                 <motion.div
@@ -142,7 +147,7 @@ const Hero = () => {
                   transition={{ duration: 0.3, delay: 1.7 }}
                   className="ml-4 mb-3 text-gray-400"
                 >
-                  ✓ Kubernetes tools configured
+                  ✓ Automatic backup created
                 </motion.div>
 
                 <motion.div
@@ -151,16 +156,34 @@ const Hero = () => {
                   transition={{ duration: 0.3, delay: 2.0 }}
                   className="ml-4 mb-3 text-gray-400"
                 >
-                  ✓ Terraform installation complete
+                  ✓ Docker installed with health monitoring
                 </motion.div>
 
                 <motion.div
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
                   transition={{ duration: 0.3, delay: 2.3 }}
+                  className="ml-4 mb-3 text-gray-400"
+                >
+                  ✓ Kubernetes tools configured with diagnostics
+                </motion.div>
+
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  transition={{ duration: 0.3, delay: 2.6 }}
+                  className="ml-4 mb-3 text-gray-400"
+                >
+                  ✓ Terraform with update checking
+                </motion.div>
+
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  transition={{ duration: 0.3, delay: 2.9 }}
                   className="ml-4 text-modern-success"
                 >
-                  ➤ All tools installed successfully! Ready to go.
+                  ➤ Enterprise-grade setup complete! 🛡️
                 </motion.div>
               </div>
 
@@ -175,8 +198,44 @@ const Hero = () => {
           initial={{ opacity: 0, y: 40 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.6, delay: 0.4 }}
-          className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6 mt-20"
+          className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-6 mt-20"
         >
+          <div className="feature-card">
+            <div className="feature-icon">
+              <Lock className="w-7 h-7" />
+            </div>
+            <h3 className="text-lg font-semibold text-modern-text dark:text-modern-dark-text">
+              Enterprise Security
+            </h3>
+            <p className="text-modern-text-light dark:text-modern-dark-text-dim">
+              TLS verification, credential scanning, and rollback protection
+            </p>
+          </div>
+
+          <div className="feature-card">
+            <div className="feature-icon">
+              <Activity className="w-7 h-7" />
+            </div>
+            <h3 className="text-lg font-semibold text-modern-text dark:text-modern-dark-text">
+              Health Monitoring
+            </h3>
+            <p className="text-modern-text-light dark:text-modern-dark-text-dim">
+              Real-time diagnostics and automated health checks
+            </p>
+          </div>
+
+          <div className="feature-card">
+            <div className="feature-icon">
+              <CheckCircle className="w-7 h-7" />
+            </div>
+            <h3 className="text-lg font-semibold text-modern-text dark:text-modern-dark-text">
+              Advanced Reliability
+            </h3>
+            <p className="text-modern-text-light dark:text-modern-dark-text-dim">
+              Automatic backup, rollback, and error recovery
+            </p>
+          </div>
+
           <div className="feature-card">
             <div className="feature-icon">
               <Rocket className="w-7 h-7" />
@@ -185,32 +244,7 @@ const Hero = () => {
               Quick Setup
             </h3>
             <p className="text-modern-text-light dark:text-modern-dark-text-dim">
-              Get up and running in minutes with our automated installer
-            </p>
-          </div>
-
-          <div className="feature-card">
-            <div className="feature-icon">
-              <Shield className="w-7 h-7" />
-            </div>
-            <h3 className="text-lg font-semibold text-modern-text dark:text-modern-dark-text">
-              Best Practices
-            </h3>
-            <p className="text-modern-text-light dark:text-modern-dark-text-dim">
-              Configured according to industry security and performance
-              standards
-            </p>
-          </div>
-
-          <div className="feature-card">
-            <div className="feature-icon">
-              <Cloud className="w-7 h-7" />
-            </div>
-            <h3 className="text-lg font-semibold text-modern-text dark:text-modern-dark-text">
-              Cloud Ready
-            </h3>
-            <p className="text-modern-text-light dark:text-modern-dark-text-dim">
-              Includes tools for working with all major cloud providers
+              Get up and running in minutes with enhanced installer
             </p>
           </div>
         </motion.div>
